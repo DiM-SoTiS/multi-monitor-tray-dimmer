@@ -67,6 +67,7 @@ const NIGHT_REPEAT_INTERVAL_MS: u32 = 55;
 
 const WA_INACTIVE: usize = 0;
 const VK_ESCAPE: usize = 0x1B;
+const IDC_ARROW: usize = 32512;
 
 const HOTKEY_BRIGHT_UP: usize = 1;
 const HOTKEY_BRIGHT_DOWN: usize = 2;
@@ -291,6 +292,7 @@ extern "system" {
     fn DrawTextW(hdc: Hdc, lpch_text: *const u16, cch_text: i32, lprc: *mut Rect, format: u32) -> i32;
     fn CreateIconIndirect(piconinfo: *const IconInfo) -> Hicon;
     fn DestroyIcon(h_icon: Hicon) -> i32;
+    fn LoadCursorW(h_instance: Hinstance, lp_cursor_name: *const u16) -> *mut c_void;
     fn SetWindowLongPtrW(h_wnd: Hwnd, n_index: i32, dw_new_long: isize) -> isize;
     fn GetWindowLongPtrW(h_wnd: Hwnd, n_index: i32) -> isize;
     fn RegisterHotKey(h_wnd: Hwnd, id: i32, fs_modifiers: u32, vk: u32) -> i32;
@@ -1420,6 +1422,7 @@ pub fn run_app() {
         let overlay_class = to_wide("MultiMonitorTrayDimmerOverlay");
         let toast_class = to_wide("MultiMonitorTrayDimmerToast");
         let flyout_class = to_wide("MultiMonitorTrayDimmerFlyout");
+        let arrow_cursor = LoadCursorW(null_mut(), IDC_ARROW as *const u16);
 
         RegisterClassW(&WndClassW {
             style: 0,
@@ -1428,7 +1431,7 @@ pub fn run_app() {
             cb_wnd_extra: 0,
             h_instance: h_inst,
             h_icon: null_mut(),
-            h_cursor: null_mut(),
+            h_cursor: arrow_cursor,
             hbr_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: main_class.as_ptr(),
@@ -1441,7 +1444,7 @@ pub fn run_app() {
             cb_wnd_extra: 0,
             h_instance: h_inst,
             h_icon: null_mut(),
-            h_cursor: null_mut(),
+            h_cursor: arrow_cursor,
             hbr_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: overlay_class.as_ptr(),
@@ -1454,7 +1457,7 @@ pub fn run_app() {
             cb_wnd_extra: 0,
             h_instance: h_inst,
             h_icon: null_mut(),
-            h_cursor: null_mut(),
+            h_cursor: arrow_cursor,
             hbr_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: toast_class.as_ptr(),
@@ -1467,7 +1470,7 @@ pub fn run_app() {
             cb_wnd_extra: 0,
             h_instance: h_inst,
             h_icon: null_mut(),
-            h_cursor: null_mut(),
+            h_cursor: arrow_cursor,
             hbr_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: flyout_class.as_ptr(),

@@ -137,6 +137,116 @@ fn render_icon_dib(size: usize) -> Vec<u8> {
     dib
 }
 
+fn pad4(buf: &mut Vec<u8>) {
+    while buf.len() % 4 != 0 {
+        buf.push(0);
+    }
+}
+
+fn push_utf16_nul(buf: &mut Vec<u8>, s: &str) {
+    for unit in s.encode_utf16().chain(std::iter::once(0u16)) {
+        buf.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn build_ver_node(key: &str, w_type: u16, value_len: u16, value: &[u8], children: &[Vec<u8>]) -> Vec<u8> {
+    let mut node = Vec::new();
+    node.extend_from_slice(&0u16.to_le_bytes()); // wLength placeholder
+    node.extend_from_slice(&value_len.to_le_bytes());
+    node.extend_from_slice(&w_type.to_le_bytes());
+    push_utf16_nul(&mut node, key);
+    pad4(&mut node);
+    if !value.is_empty() {
+        node.extend_from_slice(value);
+        if !children.is_empty() {
+            pad4(&mut node);
+        }
+    }
+    for (i, child) in children.iter().enumerate() {
+        node.extend_from_slice(child);
+        if i + 1 < children.len() {
+            pad4(&mut node);
+        }
+    }
+    let total_len = node.len() as u16;
+    node[0..2].copy_from_slice(&total_len.to_le_bytes());
+    node
+}
+
+fn build_ver_string(key: &str, val: &str) -> Vec<u8> {
+    let units: Vec<u16> = val.encode_utf16().chain(std::iter::once(0u16)).collect();
+    let mut bytes = Vec::with_capacity(units.len() * 2);
+    for u in &units {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    build_ver_node(key, 1, units.len() as u16, &bytes, &[])
+}
+
+fn build_version_info_bytes() -> Vec<u8> {
+    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.0".to_string());
+    let mut parts = pkg_ver.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
+    let major = parts.next().unwrap_or(1);
+    let minor = parts.next().unwrap_or(0);
+    let patch = parts.next().unwrap_or(0);
+    let build = 0u16;
+    let file_ver_str = format!("{major}.{minor}.{patch}.{build}");
+
+    let ver_ms: u32 = ((major as u32) << 16) | (minor as u32);
+    let ver_ls: u32 = ((patch as u32) << 16) | (build as u32);
+
+    // VS_FIXEDFILEINFO (52 bytes)
+    let mut fixed = Vec::with_capacity(52);
+    fixed.extend_from_slice(&0xFEEF_04BDu32.to_le_bytes()); // dwSignature
+    fixed.extend_from_slice(&0x0001_0000u32.to_le_bytes()); // dwStrucVersion
+    fixed.extend_from_slice(&ver_ms.to_le_bytes()); // dwFileVersionMS
+    fixed.extend_from_slice(&ver_ls.to_le_bytes()); // dwFileVersionLS
+    fixed.extend_from_slice(&ver_ms.to_le_bytes()); // dwProductVersionMS
+    fixed.extend_from_slice(&ver_ls.to_le_bytes()); // dwProductVersionLS
+    fixed.extend_from_slice(&0x0000_003Fu32.to_le_bytes()); // dwFileFlagsMask
+    fixed.extend_from_slice(&0x0000_0000u32.to_le_bytes()); // dwFileFlags
+    fixed.extend_from_slice(&0x0004_0004u32.to_le_bytes()); // dwFileOS (VOS_NT_WINDOWS32)
+    fixed.extend_from_slice(&0x0000_0001u32.to_le_bytes()); // dwFileType (VFT_APP)
+    fixed.extend_from_slice(&0x0000_0000u32.to_le_bytes()); // dwFileSubtype
+    fixed.extend_from_slice(&0x0000_0000u32.to_le_bytes()); // dwFileDateMS
+    fixed.extend_from_slice(&0x0000_0000u32.to_le_bytes()); // dwFileDateLS
+
+    let strings = vec![
+        build_ver_string("CompanyName", "DiM-SoTiS"),
+        build_ver_string(
+            "FileDescription",
+            "Multi-Monitor Tray Dimmer — Screen Brightness & Dimming Utility",
+        ),
+        build_ver_string("FileVersion", &file_ver_str),
+        build_ver_string("InternalName", "multi-monitor-tray-dimmer"),
+        build_ver_string("LegalCopyright", "Copyright © 2026 DiM-SoTiS"),
+        build_ver_string("OriginalFilename", "multi-monitor-tray-dimmer.exe"),
+        build_ver_string("ProductName", "Multi-Monitor Tray Dimmer"),
+        build_ver_string("ProductVersion", &pkg_ver),
+        build_ver_string(
+            "Comments",
+            "https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer",
+        ),
+    ];
+
+    // 0000 = Language Neutral, 04B0 = Unicode (UTF-16)
+    let string_table = build_ver_node("000004B0", 1, 0, &[], &strings);
+    let string_file_info = build_ver_node("StringFileInfo", 1, 0, &[], &[string_table]);
+
+    let mut translation = Vec::with_capacity(4);
+    translation.extend_from_slice(&0x0000u16.to_le_bytes()); // Language Neutral
+    translation.extend_from_slice(&0x04B0u16.to_le_bytes()); // Unicode CP 1200
+    let var_node = build_ver_node("Translation", 0, 4, &translation, &[]);
+    let var_file_info = build_ver_node("VarFileInfo", 1, 0, &[], &[var_node]);
+
+    build_ver_node(
+        "VS_VERSION_INFO",
+        0,
+        fixed.len() as u16,
+        &fixed,
+        &[string_file_info, var_file_info],
+    )
+}
+
 fn push_res_record(out: &mut Vec<u8>, res_type: u16, res_id: u16, data: &[u8]) {
     // Win32 .res resource header: DataSize(4), HeaderSize(4=32), Type(4), Name(4),
     // DataVersion(4), MemoryFlags(2), LanguageId(2), Version(4), Characteristics(4)
@@ -195,11 +305,14 @@ fn build_res_bytes() -> Vec<u8> {
     }
 
     push_res_record(&mut res, 14 /* RT_GROUP_ICON */, 1, &grp);
+    let ver = build_version_info_bytes();
+    push_res_record(&mut res, 16 /* RT_VERSION */, 1, &ver);
     res
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
         let res_path = out_dir.join("app_icon.res");
