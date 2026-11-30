@@ -4,17 +4,19 @@
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use crate::autostart::{is_autostart_enabled, set_autostart_enabled};
 use crate::dimmer::{
     config_file_path, cycle_monitor_index, load_config, save_config, step_brightness,
-    toggle_night_mode, AppConfig, BRIGHTNESS_STEP, DEFAULT_BRIGHTNESS, MAX_BRIGHTNESS,
+    step_night_brightness, toggle_night_mode, AppConfig, BRIGHTNESS_STEP, DEFAULT_BRIGHTNESS,
+    MAX_BRIGHTNESS, NIGHT_BRIGHTNESS_STEP,
 };
 use crate::flyout::{
-    compute_flyout_height, hit_test_control, hit_test_slider, x_to_brightness, FlyoutControl,
-    FooterAction, FLYOUT_WIDTH,
+    compute_flyout_height, hit_test_control, hit_test_night_row, hit_test_slider, x_to_brightness,
+    FlyoutControl, FooterAction, FLYOUT_WIDTH,
 };
 use crate::flyout_ui::{open_external_url, paint_flyout, FlyoutViewModel, SliderCardItem};
 use crate::i18n::{
@@ -34,10 +36,12 @@ const GITHUB_REPO_URL: &str = "https://github.com/DiM-SoTiS/multi-monitor-tray-d
 const WM_APP_TRAY: u32 = 0x8000 + 1;
 const WM_APP_UPDATE_RESULT: u32 = 0x8000 + 2;
 const WM_APP_SHOW_FLYOUT: u32 = 0x8000 + 3;
+const WM_APP_TRAY_WHEEL: u32 = 0x8000 + 4;
 const WM_DESTROY: u32 = 0x0002;
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_PAINT: u32 = 0x000F;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_DISPLAYCHANGE: u32 = 0x007E;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_TIMER: u32 = 0x0113;
 const WM_MOUSEMOVE: u32 = 0x0200;
@@ -45,7 +49,21 @@ const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_RBUTTONUP: u32 = 0x0205;
+const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_HOTKEY: u32 = 0x0312;
+
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+const PBT_POWERSETTINGCHANGE: usize = 0x8013;
+const DEVICE_NOTIFY_WINDOW_HANDLE: u32 = 0x0000_0000;
+const WH_MOUSE_LL: i32 = 14;
+
+const WAKE_RESTORE_TIMER_ID: usize = 2;
+const WAKE_RESTORE_DELAY_MS: u32 = 1500;
+const NIGHT_REPEAT_TIMER_ID: usize = 3;
+const NIGHT_REPEAT_INITIAL_MS: u32 = 350;
+const NIGHT_REPEAT_INTERVAL_MS: u32 = 55;
 
 const WA_INACTIVE: usize = 0;
 const VK_ESCAPE: usize = 0x1B;
@@ -101,6 +119,58 @@ type Hbrush = *mut c_void;
 type Hdc = *mut c_void;
 type Hfont = *mut c_void;
 type Hbitmap = *mut c_void;
+type Hhook = *mut c_void;
+type Hpowernotify = *mut c_void;
+
+static MAIN_HWND_ATOMIC: AtomicIsize = AtomicIsize::new(0);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Guid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+const GUID_ZERO: Guid = Guid {
+    data1: 0,
+    data2: 0,
+    data3: 0,
+    data4: [0; 8],
+};
+
+// GUID_CONSOLE_DISPLAY_STATE {6FE69556-704A-47A0-8F24-C28D936FDA47}
+const GUID_CONSOLE_DISPLAY_STATE: Guid = Guid {
+    data1: 0x6FE6_9556,
+    data2: 0x704A,
+    data3: 0x47A0,
+    data4: [0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47],
+};
+
+#[repr(C)]
+struct PowerBroadcastSetting {
+    power_setting: Guid,
+    data_length: u32,
+    data: [u8; 4],
+}
+
+#[repr(C)]
+struct NotifyIconIdentifier {
+    cb_size: u32,
+    h_wnd: Hwnd,
+    u_id: u32,
+    guid_item: Guid,
+}
+
+#[repr(C)]
+struct MsLlHookStruct {
+    pt: Point,
+    mouse_data: u32,
+    flags: u32,
+    time: u32,
+    dw_extra_info: usize,
+}
 
 #[repr(C)]
 struct Point {
@@ -238,6 +308,21 @@ extern "system" {
     fn SetProcessDPIAware() -> i32;
     fn RegisterWindowMessageW(lp_string: *const u16) -> u32;
     fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> Hwnd;
+    fn ScreenToClient(h_wnd: Hwnd, lp_point: *mut Point) -> i32;
+    fn SetWindowsHookExW(
+        id_hook: i32,
+        lpfn: extern "system" fn(i32, usize, isize) -> isize,
+        hmod: Hinstance,
+        dw_thread_id: u32,
+    ) -> Hhook;
+    fn UnhookWindowsHookEx(hhk: Hhook) -> i32;
+    fn CallNextHookEx(hhk: Hhook, n_code: i32, w_param: usize, l_param: isize) -> isize;
+    fn RegisterPowerSettingNotification(
+        h_recipient: Hwnd,
+        power_setting_guid: *const Guid,
+        flags: u32,
+    ) -> Hpowernotify;
+    fn UnregisterPowerSettingNotification(handle: Hpowernotify) -> i32;
 }
 
 unsafe fn enable_per_monitor_dpi_awareness() {
@@ -276,6 +361,7 @@ extern "system" {
 #[link(name = "shell32")]
 extern "system" {
     fn Shell_NotifyIconW(dw_message: u32, lp_data: *const NotifyIconDataW) -> i32;
+    fn Shell_NotifyIconGetRect(identifier: *const NotifyIconIdentifier, icon_location: *mut Rect) -> i32;
 }
 
 #[link(name = "dwmapi")]
@@ -415,6 +501,7 @@ struct AppState {
     about_open: bool,
     ddc: DdcWorker,
     dragging_monitor: Option<usize>,
+    night_repeat_delta: i16,
     update_state: UpdateState,
     update_rx: Option<Receiver<UpdateState>>,
     toast_hwnd: Hwnd,
@@ -620,11 +707,23 @@ impl AppState {
         FlyoutViewModel {
             lang: self.lang,
             sync_all: self.config.sync_all,
+            night_brightness: self.config.night_brightness,
             autostart: self.autostart,
             about_open: self.about_open,
             monitor_count: self.monitors.len(),
             cards,
             update_state: &self.update_state,
+        }
+    }
+
+    fn adjust_night_brightness(&mut self, delta: i16) {
+        let next = step_night_brightness(self.config.night_brightness, delta);
+        if next != self.config.night_brightness {
+            self.config.night_brightness = next;
+            self.save_cfg();
+            unsafe {
+                InvalidateRect(self.flyout_hwnd, null(), 0);
+            }
         }
     }
 
@@ -634,7 +733,7 @@ impl AppState {
             .first()
             .and_then(|m| self.config.levels.get(&m.id).copied())
             .unwrap_or(DEFAULT_BRIGHTNESS);
-        let next = toggle_night_mode(first);
+        let next = toggle_night_mode(first, self.config.night_brightness);
         let title = if next < MAX_BRIGHTNESS {
             toast_night_on(self.lang)
         } else {
@@ -821,6 +920,52 @@ unsafe fn toggle_flyout(state: &mut AppState) {
     show_flyout(state);
 }
 
+extern "system" fn low_level_mouse_proc(n_code: i32, w_param: usize, l_param: isize) -> isize {
+    unsafe {
+        if n_code >= 0 && w_param == WM_MOUSEWHEEL as usize && l_param != 0 {
+            let main_hwnd = MAIN_HWND_ATOMIC.load(Ordering::Relaxed) as Hwnd;
+            if !main_hwnd.is_null() {
+                let info = &*(l_param as *const MsLlHookStruct);
+                let ident = NotifyIconIdentifier {
+                    cb_size: std::mem::size_of::<NotifyIconIdentifier>() as u32,
+                    h_wnd: main_hwnd,
+                    u_id: 1,
+                    guid_item: GUID_ZERO,
+                };
+                let mut rect = Rect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if Shell_NotifyIconGetRect(&ident, &mut rect) == 0
+                    && info.pt.x >= rect.left
+                    && info.pt.x <= rect.right
+                    && info.pt.y >= rect.top
+                    && info.pt.y <= rect.bottom
+                {
+                    let wheel_delta = ((info.mouse_data >> 16) as u16) as i16;
+                    if wheel_delta != 0 {
+                        PostMessageW(
+                            main_hwnd,
+                            WM_APP_TRAY_WHEEL,
+                            wheel_delta as i32 as usize,
+                            0,
+                        );
+                        return 1;
+                    }
+                }
+            }
+        }
+        CallNextHookEx(null_mut(), n_code, w_param, l_param)
+    }
+}
+
+unsafe fn schedule_wake_restore(hwnd: Hwnd) {
+    KillTimer(hwnd, WAKE_RESTORE_TIMER_ID);
+    SetTimer(hwnd, WAKE_RESTORE_TIMER_ID, WAKE_RESTORE_DELAY_MS, null());
+}
+
 extern "system" fn main_wnd_proc(hwnd: Hwnd, msg: u32, w_param: usize, l_param: isize) -> isize {
     unsafe {
         match msg {
@@ -833,6 +978,17 @@ extern "system" fn main_wnd_proc(hwnd: Hwnd, msg: u32, w_param: usize, l_param: 
                 } else if mouse_msg == WM_LBUTTONDBLCLK {
                     if let Some(state) = get_state_mut(hwnd) {
                         state.toggle_night_all();
+                    }
+                }
+                0
+            }
+            WM_APP_TRAY_WHEEL => {
+                let delta = w_param as i32 as i16;
+                if let Some(state) = get_state_mut(hwnd) {
+                    if delta > 0 {
+                        state.step_selected_or_all(BRIGHTNESS_STEP);
+                    } else if delta < 0 {
+                        state.step_selected_or_all(-BRIGHTNESS_STEP);
                     }
                 }
                 0
@@ -853,6 +1009,36 @@ extern "system" fn main_wnd_proc(hwnd: Hwnd, msg: u32, w_param: usize, l_param: 
                     let nid = build_notify_icon_data(hwnd, state.tray_icon, state.lang);
                     Shell_NotifyIconW(NIM_ADD, &nid);
                     show_flyout(state);
+                }
+                0
+            }
+            WM_DISPLAYCHANGE => {
+                schedule_wake_restore(hwnd);
+                0
+            }
+            WM_POWERBROADCAST => {
+                if w_param == PBT_APMRESUMEAUTOMATIC || w_param == PBT_APMRESUMESUSPEND {
+                    schedule_wake_restore(hwnd);
+                } else if w_param == PBT_POWERSETTINGCHANGE && l_param != 0 {
+                    let pbs = &*(l_param as *const PowerBroadcastSetting);
+                    if pbs.power_setting == GUID_CONSOLE_DISPLAY_STATE && pbs.data_length >= 4 {
+                        let display_state = u32::from_le_bytes(pbs.data);
+                        if display_state == 1 {
+                            schedule_wake_restore(hwnd);
+                        }
+                    }
+                }
+                1
+            }
+            WM_TIMER => {
+                if w_param == WAKE_RESTORE_TIMER_ID {
+                    KillTimer(hwnd, WAKE_RESTORE_TIMER_ID);
+                    if let Some(state) = get_state_mut(hwnd) {
+                        state.refresh_monitors();
+                        if IsWindowVisible(state.flyout_hwnd) != 0 {
+                            reposition_flyout(state);
+                        }
+                    }
                 }
                 0
             }
@@ -911,11 +1097,47 @@ extern "system" fn flyout_wnd_proc(hwnd: Hwnd, msg: u32, w_param: usize, l_param
             WM_ERASEBKGND => 1,
             WM_ACTIVATE => {
                 if (w_param & 0xFFFF) == WA_INACTIVE {
+                    KillTimer(hwnd, NIGHT_REPEAT_TIMER_ID);
                     if let Some(state) = get_state_mut(hwnd) {
                         state.dragging_monitor = None;
+                        state.night_repeat_delta = 0;
                         state.about_open = false;
                     }
                     ShowWindow(hwnd, SW_HIDE);
+                }
+                0
+            }
+            WM_TIMER => {
+                if w_param == NIGHT_REPEAT_TIMER_ID {
+                    if let Some(state) = get_state_mut(hwnd) {
+                        if state.night_repeat_delta != 0 {
+                            let delta = state.night_repeat_delta;
+                            state.adjust_night_brightness(delta);
+                            SetTimer(hwnd, NIGHT_REPEAT_TIMER_ID, NIGHT_REPEAT_INTERVAL_MS, null());
+                        } else {
+                            KillTimer(hwnd, NIGHT_REPEAT_TIMER_ID);
+                        }
+                    }
+                }
+                0
+            }
+            WM_MOUSEWHEEL => {
+                if let Some(state) = get_state_mut(hwnd) {
+                    if !state.about_open {
+                        let mut pt = Point {
+                            x: (l_param & 0xFFFF) as i16 as i32,
+                            y: ((l_param >> 16) & 0xFFFF) as i16 as i32,
+                        };
+                        ScreenToClient(hwnd, &mut pt);
+                        let wheel_delta = ((w_param >> 16) as u16) as i16;
+                        if hit_test_night_row(pt.x, pt.y, state.monitors.len(), state.config.sync_all) {
+                            if wheel_delta > 0 {
+                                state.adjust_night_brightness(NIGHT_BRIGHTNESS_STEP);
+                            } else if wheel_delta < 0 {
+                                state.adjust_night_brightness(-NIGHT_BRIGHTNESS_STEP);
+                            }
+                        }
+                    }
                 }
                 0
             }
@@ -958,6 +1180,18 @@ extern "system" fn flyout_wnd_proc(hwnd: Hwnd, msg: u32, w_param: usize, l_param
                         match ctrl {
                             FlyoutControl::LangToggle => state.toggle_lang(),
                             FlyoutControl::SyncToggle => state.toggle_sync(),
+                            FlyoutControl::NightLevelDec => {
+                                state.adjust_night_brightness(-NIGHT_BRIGHTNESS_STEP);
+                                state.night_repeat_delta = -NIGHT_BRIGHTNESS_STEP;
+                                SetCapture(hwnd);
+                                SetTimer(hwnd, NIGHT_REPEAT_TIMER_ID, NIGHT_REPEAT_INITIAL_MS, null());
+                            }
+                            FlyoutControl::NightLevelInc => {
+                                state.adjust_night_brightness(NIGHT_BRIGHTNESS_STEP);
+                                state.night_repeat_delta = NIGHT_BRIGHTNESS_STEP;
+                                SetCapture(hwnd);
+                                SetTimer(hwnd, NIGHT_REPEAT_TIMER_ID, NIGHT_REPEAT_INITIAL_MS, null());
+                            }
                             FlyoutControl::AutostartToggle => state.toggle_autostart(),
                             FlyoutControl::UpdateAction => state.trigger_update_action(),
                             FlyoutControl::AboutBack => {
@@ -1014,6 +1248,11 @@ extern "system" fn flyout_wnd_proc(hwnd: Hwnd, msg: u32, w_param: usize, l_param
             }
             WM_LBUTTONUP => {
                 if let Some(state) = get_state_mut(hwnd) {
+                    if state.night_repeat_delta != 0 {
+                        state.night_repeat_delta = 0;
+                        KillTimer(hwnd, NIGHT_REPEAT_TIMER_ID);
+                        ReleaseCapture();
+                    }
                     if let Some(card_idx) = state.dragging_monitor.take() {
                         ReleaseCapture();
                         let x = (l_param & 0xFFFF) as i16 as i32;
@@ -1299,6 +1538,7 @@ pub fn run_app() {
             about_open: false,
             ddc: DdcWorker::spawn(),
             dragging_monitor: None,
+            night_repeat_delta: 0,
             update_state: UpdateState::Idle,
             update_rx: None,
             toast_hwnd,
@@ -1321,6 +1561,14 @@ pub fn run_app() {
         let nid = build_notify_icon_data(main_hwnd, icon, lang);
         Shell_NotifyIconW(NIM_ADD, &nid);
 
+        MAIN_HWND_ATOMIC.store(main_hwnd as isize, Ordering::Relaxed);
+        let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, low_level_mouse_proc, h_inst, 0);
+        let power_notify = RegisterPowerSettingNotification(
+            main_hwnd,
+            &GUID_CONSOLE_DISPLAY_STATE,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+
         let mut msg = Msg {
             hwnd: null_mut(),
             message: 0,
@@ -1334,6 +1582,13 @@ pub fn run_app() {
             DispatchMessageW(&msg);
         }
 
+        MAIN_HWND_ATOMIC.store(0, Ordering::Relaxed);
+        if !mouse_hook.is_null() {
+            UnhookWindowsHookEx(mouse_hook);
+        }
+        if !power_notify.is_null() {
+            UnregisterPowerSettingNotification(power_notify);
+        }
         UnregisterHotKey(main_hwnd, HOTKEY_BRIGHT_UP as i32);
         UnregisterHotKey(main_hwnd, HOTKEY_BRIGHT_DOWN as i32);
         UnregisterHotKey(main_hwnd, HOTKEY_NIGHT_TOGGLE as i32);

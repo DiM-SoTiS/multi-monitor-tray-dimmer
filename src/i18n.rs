@@ -70,10 +70,17 @@ pub fn tray_tooltip(lang: Lang) -> &'static str {
     }
 }
 
-pub fn btn_night(lang: Lang) -> &'static str {
+pub fn btn_night(lang: Lang, night_level: u8) -> String {
     match lang {
-        Lang::Ru => "Ночной режим",
-        Lang::En => "Night Mode",
+        Lang::Ru => format!("Ночной ({night_level}%)"),
+        Lang::En => format!("Night ({night_level}%)"),
+    }
+}
+
+pub fn night_level_label(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ru => "Уровень ночного режима",
+        Lang::En => "Night mode level",
     }
 }
 
@@ -267,23 +274,13 @@ pub fn toast_active_monitor(lang: Lang, monitor_label: &str, level: u8) -> (&'st
     }
 }
 
-pub fn about_features(lang: Lang) -> &'static str {
+pub fn about_features(lang: Lang, night_level: u8) -> String {
     match lang {
-        Lang::Ru => concat!(
-            "Нативная утилита трея для плавной регулировки\n",
-            "яркости экранов (DDC/CI + мягкий оверлей).\n\n",
-            "Нажмите Ctrl+Alt и:\n",
-            "• ↑ / ↓ — сменить активный монитор\n",
-            "• ← / → — яркость (активный / все)\n",
-            "• D — Ночной режим (40% ↔ 100%)"
+        Lang::Ru => format!(
+            "Нативная утилита трея для плавной регулировки\nяркости экранов (DDC/CI + оверлей вне записи).\n\nУправление:\n• Колёсико по значку в трее — яркость\n• Ctrl+Alt + ↑/↓ — активный монитор\n• Ctrl+Alt + ←/→ — яркость; + D — Ночной ({night_level}% ↔ 100%)"
         ),
-        Lang::En => concat!(
-            "Lightweight native tray utility for smooth\n",
-            "multi-monitor dimming (DDC/CI + soft overlay).\n\n",
-            "Press Ctrl+Alt and:\n",
-            "• ↑ / ↓ — switch active monitor\n",
-            "• ← / → — brightness (active / all)\n",
-            "• D — Night Mode (40% ↔ 100%)"
+        Lang::En => format!(
+            "Lightweight native tray utility for smooth\nmulti-monitor dimming (DDC/CI + capture-safe overlay).\n\nControls:\n• Mouse wheel over tray icon — brightness\n• Ctrl+Alt + ↑/↓ — switch active monitor\n• Ctrl+Alt + ←/→ — brightness; + D — Night ({night_level}% ↔ 100%)"
         ),
     }
 }

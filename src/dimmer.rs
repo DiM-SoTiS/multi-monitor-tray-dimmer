@@ -7,43 +7,62 @@ use std::path::{Path, PathBuf};
 
 use crate::i18n::Lang;
 
-pub const MIN_BRIGHTNESS: u8 = 20;
+pub const MIN_BRIGHTNESS: u8 = 0;
 pub const MAX_BRIGHTNESS: u8 = 100;
 pub const DEFAULT_BRIGHTNESS: u8 = 100;
-pub const NIGHT_BRIGHTNESS: u8 = 40;
+pub const DEFAULT_NIGHT_BRIGHTNESS: u8 = 40;
 pub const BRIGHTNESS_STEP: i16 = 10;
+pub const NIGHT_BRIGHTNESS_STEP: i16 = 1;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppConfig {
     pub levels: BTreeMap<String, u8>,
     pub lang: Option<Lang>,
     pub sync_all: bool,
+    pub night_brightness: u8,
 }
 
-/// Clamps brightness percentage into `[20, 100]`.
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            levels: BTreeMap::new(),
+            lang: None,
+            sync_all: false,
+            night_brightness: DEFAULT_NIGHT_BRIGHTNESS,
+        }
+    }
+}
+
+/// Clamps brightness percentage into `[0, 100]`.
 pub fn clamp_brightness(value: i16) -> u8 {
     value.clamp(MIN_BRIGHTNESS as i16, MAX_BRIGHTNESS as i16) as u8
 }
 
-/// Adjusts brightness by `delta` (e.g. +10 or -10), clamped to `[20, 100]`.
+/// Adjusts brightness by `delta` (e.g. +10 or -10), clamped to `[0, 100]`.
 pub fn step_brightness(current: u8, delta: i16) -> u8 {
     clamp_brightness(current as i16 + delta)
 }
 
-/// Converts brightness percentage (`20..=100`) into black overlay alpha (`0..=204`).
-/// `100%` -> `0` (fully transparent, overlay hidden), `20%` -> `204` (80% darkened).
+/// Adjusts configurable night-mode brightness by `delta` (e.g. +1 or -1), clamped to `[0, 100]`.
+pub fn step_night_brightness(current: u8, delta: i16) -> u8 {
+    clamp_brightness(current as i16 + delta)
+}
+
+/// Converts brightness percentage (`0..=100`) into black overlay alpha (`0..=255`).
+/// `100%` -> `0` (fully transparent, overlay hidden), `0%` -> `255` (full darkness).
 pub fn brightness_to_overlay_alpha(brightness: u8) -> u8 {
     let clamped = clamp_brightness(brightness as i16);
     let darkness = (MAX_BRIGHTNESS - clamped) as u16;
     ((darkness * 255) / 100) as u8
 }
 
-/// Toggles between normal (`100%`) and night mode (`40%`).
-pub fn toggle_night_mode(current: u8) -> u8 {
-    if current <= NIGHT_BRIGHTNESS + 5 {
+/// Toggles between normal (`100%`) and configurable night mode (`night_level`, `0..=100`).
+pub fn toggle_night_mode(current: u8, night_level: u8) -> u8 {
+    let target = clamp_brightness(night_level as i16);
+    if current < MAX_BRIGHTNESS && current <= target.saturating_add(5) {
         MAX_BRIGHTNESS
     } else {
-        NIGHT_BRIGHTNESS
+        target
     }
 }
 
@@ -76,6 +95,10 @@ pub fn parse_config(raw: &str) -> AppConfig {
                 cfg.lang = Lang::from_code(v);
             } else if k.eq_ignore_ascii_case("sync") {
                 cfg.sync_all = matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+            } else if k.eq_ignore_ascii_case("night") {
+                if let Ok(pct) = v.parse::<i16>() {
+                    cfg.night_brightness = clamp_brightness(pct);
+                }
             } else if let Ok(pct) = v.parse::<i16>() {
                 cfg.levels.insert(k.to_string(), clamp_brightness(pct));
             }
@@ -90,6 +113,7 @@ pub fn serialize_config(cfg: &AppConfig) -> String {
         out.push_str(&format!("lang={}\n", lang.as_code()));
     }
     out.push_str(&format!("sync={}\n", if cfg.sync_all { 1 } else { 0 }));
+    out.push_str(&format!("night={}\n", clamp_brightness(cfg.night_brightness as i16)));
     for (k, v) in &cfg.levels {
         out.push_str(&format!("{k}={}\n", clamp_brightness(*v as i16)));
     }
@@ -116,10 +140,14 @@ mod tests {
     #[test]
     fn clamps_and_steps_brightness() {
         assert_eq!(clamp_brightness(150), 100);
-        assert_eq!(clamp_brightness(5), 20);
+        assert_eq!(clamp_brightness(-5), 0);
+        assert_eq!(clamp_brightness(5), 5);
         assert_eq!(step_brightness(100, -10), 90);
-        assert_eq!(step_brightness(25, -10), 20);
+        assert_eq!(step_brightness(5, -10), 0);
         assert_eq!(step_brightness(95, 10), 100);
+        assert_eq!(step_night_brightness(15, -1), 14);
+        assert_eq!(step_night_brightness(0, -1), 0);
+        assert_eq!(step_night_brightness(100, 1), 100);
     }
 
     #[test]
@@ -127,13 +155,19 @@ mod tests {
         assert_eq!(brightness_to_overlay_alpha(100), 0);
         assert_eq!(brightness_to_overlay_alpha(60), 102);
         assert_eq!(brightness_to_overlay_alpha(20), 204);
+        assert_eq!(brightness_to_overlay_alpha(10), 229);
+        assert_eq!(brightness_to_overlay_alpha(0), 255);
     }
 
     #[test]
     fn toggles_night_mode_cleanly() {
-        assert_eq!(toggle_night_mode(100), 40);
-        assert_eq!(toggle_night_mode(40), 100);
-        assert_eq!(toggle_night_mode(30), 100);
+        assert_eq!(toggle_night_mode(100, 40), 40);
+        assert_eq!(toggle_night_mode(40, 40), 100);
+        assert_eq!(toggle_night_mode(30, 40), 100);
+        assert_eq!(toggle_night_mode(100, 12), 12);
+        assert_eq!(toggle_night_mode(12, 12), 100);
+        assert_eq!(toggle_night_mode(100, 0), 0);
+        assert_eq!(toggle_night_mode(0, 0), 100);
     }
 
     #[test]
@@ -149,15 +183,18 @@ mod tests {
     #[test]
     fn roundtrips_monitor_config_and_lang() {
         let mut cfg = AppConfig::default();
+        assert_eq!(cfg.night_brightness, 40);
         cfg.lang = Some(Lang::En);
         cfg.sync_all = true;
+        cfg.night_brightness = 15;
         cfg.levels.insert("DISPLAY1".to_string(), 70);
-        cfg.levels.insert("DISPLAY2".to_string(), 40);
+        cfg.levels.insert("DISPLAY2".to_string(), 8);
         let serialized = serialize_config(&cfg);
         let parsed = parse_config(&serialized);
         assert_eq!(parsed.lang, Some(Lang::En));
         assert!(parsed.sync_all);
+        assert_eq!(parsed.night_brightness, 15);
         assert_eq!(parsed.levels.get("DISPLAY1"), Some(&70));
-        assert_eq!(parsed.levels.get("DISPLAY2"), Some(&40));
+        assert_eq!(parsed.levels.get("DISPLAY2"), Some(&8));
     }
 }

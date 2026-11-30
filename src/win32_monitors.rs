@@ -34,6 +34,7 @@ const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_SHOWWINDOW: u32 = 0x0040;
+const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -101,6 +102,7 @@ extern "system" {
     ) -> Hwnd;
     fn DestroyWindow(h_wnd: Hwnd) -> i32;
     fn SetLayeredWindowAttributes(hwnd: Hwnd, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
+    fn SetWindowDisplayAffinity(hwnd: Hwnd, dw_affinity: u32) -> i32;
     fn ShowWindow(h_wnd: Hwnd, n_cmd_show: i32) -> i32;
     fn SetWindowPos(
         h_wnd: Hwnd,
@@ -206,7 +208,7 @@ pub fn create_overlay_window(h_inst: *mut c_void, class_name: &[u16], rect: Rect
     unsafe {
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
             class_name.as_ptr(),
             class_name.as_ptr(),
@@ -219,7 +221,11 @@ pub fn create_overlay_window(h_inst: *mut c_void, class_name: &[u16], rect: Rect
             null_mut(),
             h_inst,
             null_mut(),
-        )
+        );
+        if !hwnd.is_null() {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        }
+        hwnd
     }
 }
 

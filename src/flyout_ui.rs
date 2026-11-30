@@ -7,14 +7,14 @@ use std::ptr::null;
 
 use crate::flyout::{
     about_button_rects, brightness_to_x, cards_start_y, compute_flyout_height, footer_button_rects,
-    lang_pill_rect, settings_row_rects, sync_row_rect, FooterAction, ABOUT_HEIGHT, CARD_GAP,
-    CARD_HEIGHT, FLYOUT_WIDTH, HEADER_HEIGHT, PAD_X, SLIDER_LEFT, SLIDER_RIGHT,
+    lang_pill_rect, night_row_rects, settings_row_rects, sync_row_rect, FooterAction, ABOUT_HEIGHT,
+    CARD_GAP, CARD_HEIGHT, FLYOUT_WIDTH, HEADER_HEIGHT, PAD_X, SLIDER_LEFT, SLIDER_RIGHT,
 };
 use crate::i18n::{
     about_donate_text, about_features, about_heading, autostart_label, btn_about, btn_back,
-    btn_donate, btn_exit, btn_github, btn_night, btn_refresh, btn_reset, sync_label,
-    update_available_label, update_check_label, update_checking_label, update_downloading_label,
-    update_error_label, update_uptodate_label, Lang,
+    btn_donate, btn_exit, btn_github, btn_night, btn_refresh, btn_reset, night_level_label,
+    sync_label, update_available_label, update_check_label, update_checking_label,
+    update_downloading_label, update_error_label, update_uptodate_label, Lang,
 };
 use crate::updater::{current_version, UpdateState};
 use crate::win32_monitors::{Hwnd, Rect};
@@ -134,6 +134,7 @@ pub struct SliderCardItem {
 pub struct FlyoutViewModel<'a> {
     pub lang: Lang,
     pub sync_all: bool,
+    pub night_brightness: u8,
     pub autostart: bool,
     pub about_open: bool,
     pub monitor_count: usize,
@@ -356,7 +357,46 @@ unsafe fn paint_controls_body(
         DeleteObject(thumb_pen);
     }
 
-    // 3. Settings row: Autostart checkbox + Update pill
+    // 3. Night-mode level stepper row (− 40% +)
+    let (night_row, night_minus, night_val, night_plus) =
+        night_row_rects(vm.monitor_count, vm.sync_all);
+    SelectObject(hdc, font_small);
+    draw_text(
+        hdc,
+        night_level_label(vm.lang),
+        (night_row.0 + 2, night_row.1, night_minus.0 - 8, night_row.3),
+        COL_MUTED,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+    );
+    let stepper_box = (night_minus.0, night_minus.1, night_plus.2, night_plus.3);
+    draw_round_box(hdc, stepper_box, 10, COL_CARD_BG, COL_CARD_BORDER);
+    draw_round_box(hdc, night_minus, 8, COL_BTN_BG, COL_CARD_BORDER);
+    draw_round_box(hdc, night_plus, 8, COL_BTN_BG, COL_CARD_BORDER);
+    SelectObject(hdc, font_bold);
+    draw_text(
+        hdc,
+        "−",
+        night_minus,
+        COL_TEXT,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
+    let night_pct = format!("{}%", vm.night_brightness);
+    draw_text(
+        hdc,
+        &night_pct,
+        night_val,
+        COL_AMBER,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
+    draw_text(
+        hdc,
+        "+",
+        night_plus,
+        COL_TEXT,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
+
+    // 4. Settings row: Autostart checkbox + Update pill
     let (auto_r, upd_r) = settings_row_rects(vm.monitor_count, vm.sync_all);
     SelectObject(hdc, font_small);
     draw_checkbox(hdc, auto_r, vm.autostart, autostart_label(vm.lang), COL_CYAN);
@@ -388,11 +428,12 @@ unsafe fn paint_controls_body(
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
     );
 
-    // 4. Footer buttons
+    // 5. Footer buttons
     SelectObject(hdc, font_ui);
+    let night_btn_text = btn_night(vm.lang, vm.night_brightness);
     for (action, r) in footer_button_rects(vm.monitor_count, vm.sync_all) {
         let (label, fill, border, text_col) = match action {
-            FooterAction::NightMode => (btn_night(vm.lang), COL_BTN_BG, COL_AMBER, COL_TEXT),
+            FooterAction::NightMode => (night_btn_text.as_str(), COL_BTN_BG, COL_AMBER, COL_TEXT),
             FooterAction::ResetAll => (btn_reset(vm.lang), COL_BTN_BG, COL_CYAN, COL_TEXT),
             FooterAction::RefreshMonitors => {
                 (btn_refresh(vm.lang), COL_BTN_BG, COL_CARD_BORDER, COL_TEXT)
@@ -419,7 +460,7 @@ unsafe fn paint_about_body(
     font_small: Hfont,
 ) {
     // Info card
-    let info_r = (PAD_X, HEADER_HEIGHT + 10, FLYOUT_WIDTH - PAD_X, HEADER_HEIGHT + 166);
+    let info_r = (PAD_X, HEADER_HEIGHT + 10, FLYOUT_WIDTH - PAD_X, HEADER_HEIGHT + 176);
     draw_round_box(hdc, info_r, 12, COL_CARD_BG, COL_CARD_BORDER);
 
     SelectObject(hdc, font_bold);
@@ -433,9 +474,10 @@ unsafe fn paint_about_body(
     );
 
     SelectObject(hdc, font_small);
+    let features = about_features(vm.lang, vm.night_brightness);
     draw_text(
         hdc,
-        about_features(vm.lang),
+        &features,
         (PAD_X + 12, info_r.1 + 34, info_r.2 - 12, info_r.3 - 8),
         COL_TEXT,
         DT_LEFT | DT_WORDBREAK,

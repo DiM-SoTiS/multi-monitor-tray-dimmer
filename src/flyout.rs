@@ -10,9 +10,10 @@ pub const SYNC_ROW_HEIGHT: i32 = 32;
 pub const CARD_HEIGHT: i32 = 68;
 pub const CARD_GAP: i32 = 8;
 pub const PAD_X: i32 = 14;
+pub const NIGHT_ROW_HEIGHT: i32 = 34;
 pub const SETTINGS_HEIGHT: i32 = 36;
 pub const FOOTER_HEIGHT: i32 = 86;
-pub const ABOUT_HEIGHT: i32 = 358;
+pub const ABOUT_HEIGHT: i32 = 368;
 pub const SLIDER_LEFT: i32 = PAD_X + 12;
 pub const SLIDER_RIGHT: i32 = FLYOUT_WIDTH - PAD_X - 12;
 
@@ -46,10 +47,14 @@ pub fn compute_flyout_height(monitor_count: usize, sync_all: bool, about_open: b
         return ABOUT_HEIGHT;
     }
     let count = visible_card_count(monitor_count, sync_all) as i32;
-    cards_start_y() + count * (CARD_HEIGHT + CARD_GAP) + SETTINGS_HEIGHT + FOOTER_HEIGHT
+    cards_start_y()
+        + count * (CARD_HEIGHT + CARD_GAP)
+        + NIGHT_ROW_HEIGHT
+        + SETTINGS_HEIGHT
+        + FOOTER_HEIGHT
 }
 
-/// Converts a client X coordinate inside the slider track into a clamped brightness (`20..=100`).
+/// Converts a client X coordinate inside the slider track into a clamped brightness (`0..=100`).
 pub fn x_to_brightness(x: i32) -> u8 {
     let span = (SLIDER_RIGHT - SLIDER_LEFT).max(1);
     let clamped = (x - SLIDER_LEFT).clamp(0, span);
@@ -58,11 +63,41 @@ pub fn x_to_brightness(x: i32) -> u8 {
     raw.round().clamp(MIN_BRIGHTNESS as f32, MAX_BRIGHTNESS as f32) as u8
 }
 
-/// Converts a brightness value (`20..=100`) to the slider thumb X position.
+/// Converts a brightness value (`0..=100`) to the slider thumb X position.
 pub fn brightness_to_x(brightness: u8) -> i32 {
     let clamped = brightness.clamp(MIN_BRIGHTNESS, MAX_BRIGHTNESS);
     let ratio = (clamped - MIN_BRIGHTNESS) as f32 / (MAX_BRIGHTNESS - MIN_BRIGHTNESS) as f32;
     SLIDER_LEFT + (ratio * (SLIDER_RIGHT - SLIDER_LEFT) as f32).round() as i32
+}
+
+/// Returns `(row_rect, minus_rect, value_rect, plus_rect)` for the configurable night-mode percentage row.
+pub fn night_row_rects(
+    monitor_count: usize,
+    sync_all: bool,
+) -> (
+    (i32, i32, i32, i32),
+    (i32, i32, i32, i32),
+    (i32, i32, i32, i32),
+    (i32, i32, i32, i32),
+) {
+    let total_h = compute_flyout_height(monitor_count, sync_all, false);
+    let top = total_h - FOOTER_HEIGHT - SETTINGS_HEIGHT - NIGHT_ROW_HEIGHT + 2;
+    let bottom = top + 28;
+    let right = FLYOUT_WIDTH - PAD_X;
+    let stepper_w = 108;
+    let stepper_left = right - stepper_w;
+    let btn_w = 28;
+    let row = (PAD_X, top, right, bottom);
+    let minus = (stepper_left, top, stepper_left + btn_w, bottom);
+    let value = (stepper_left + btn_w, top, right - btn_w, bottom);
+    let plus = (right - btn_w, top, right, bottom);
+    (row, minus, value, plus)
+}
+
+/// Returns `true` if `(x, y)` is over the configurable night-mode level row.
+pub fn hit_test_night_row(x: i32, y: i32, monitor_count: usize, sync_all: bool) -> bool {
+    let (row, _, _, _) = night_row_rects(monitor_count, sync_all);
+    in_rect(x, y, row)
 }
 
 /// Returns the visible card index if `(x, y)` hits a slider row (in normal view).
@@ -101,6 +136,8 @@ pub fn settings_row_rects(
 pub enum FlyoutControl {
     LangToggle,
     SyncToggle,
+    NightLevelDec,
+    NightLevelInc,
     AutostartToggle,
     UpdateAction,
     Footer(FooterAction),
@@ -192,6 +229,13 @@ pub fn hit_test_control(
     if in_rect(x, y, sync_row_rect()) {
         return Some(FlyoutControl::SyncToggle);
     }
+    let (_, night_minus, _, night_plus) = night_row_rects(monitor_count, sync_all);
+    if in_rect(x, y, night_minus) {
+        return Some(FlyoutControl::NightLevelDec);
+    }
+    if in_rect(x, y, night_plus) {
+        return Some(FlyoutControl::NightLevelInc);
+    }
     let (auto_r, upd_r) = settings_row_rects(monitor_count, sync_all);
     if in_rect(x, y, auto_r) {
         return Some(FlyoutControl::AutostartToggle);
@@ -213,12 +257,14 @@ mod tests {
 
     #[test]
     fn maps_slider_x_to_brightness_and_back() {
-        assert_eq!(x_to_brightness(SLIDER_LEFT), 20);
+        assert_eq!(x_to_brightness(SLIDER_LEFT), 0);
         assert_eq!(x_to_brightness(SLIDER_RIGHT), 100);
-        assert_eq!(x_to_brightness(SLIDER_LEFT - 50), 20);
+        assert_eq!(x_to_brightness(SLIDER_LEFT - 50), 0);
         assert_eq!(x_to_brightness(SLIDER_RIGHT + 50), 100);
         let mid_x = brightness_to_x(60);
         assert_eq!(x_to_brightness(mid_x), 60);
+        let low_x = brightness_to_x(12);
+        assert_eq!(x_to_brightness(low_x), 12);
     }
 
     #[test]
@@ -247,6 +293,17 @@ mod tests {
         assert_eq!(
             hit_test_control((sr.0 + sr.2) / 2, (sr.1 + sr.3) / 2, 3, false, false),
             Some(FlyoutControl::SyncToggle)
+        );
+
+        let (nrow, nminus, _, nplus) = night_row_rects(3, false);
+        assert!(hit_test_night_row((nrow.0 + nrow.2) / 2, (nrow.1 + nrow.3) / 2, 3, false));
+        assert_eq!(
+            hit_test_control((nminus.0 + nminus.2) / 2, (nminus.1 + nminus.3) / 2, 3, false, false),
+            Some(FlyoutControl::NightLevelDec)
+        );
+        assert_eq!(
+            hit_test_control((nplus.0 + nplus.2) / 2, (nplus.1 + nplus.3) / 2, 3, false, false),
+            Some(FlyoutControl::NightLevelInc)
         );
 
         let (donate, github, back) = about_button_rects();
