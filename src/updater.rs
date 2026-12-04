@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 
 const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/DiM-SoTiS/multi-monitor-tray-dimmer/releases/latest";
+    "https://api.github.com/repos/88888x88888x88888-ops/multi-monitor-tray-dimmer/releases/latest";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateState {

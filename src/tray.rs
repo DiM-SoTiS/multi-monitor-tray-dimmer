@@ -31,7 +31,7 @@ use crate::win32_monitors::{
 };
 
 const DONATE_URL: &str = "https://yoomoney.ru/fundraise/1LP6PQKIMJN.261125";
-const GITHUB_REPO_URL: &str = "https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer";
+const GITHUB_REPO_URL: &str = "https://github.com/88888x88888x88888-ops/multi-monitor-tray-dimmer";
 
 const WM_APP_TRAY: u32 = 0x8000 + 1;
 const WM_APP_UPDATE_RESULT: u32 = 0x8000 + 2;

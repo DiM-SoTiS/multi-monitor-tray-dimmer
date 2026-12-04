@@ -16,8 +16,8 @@
 
 ### Download
 
-- **[Download latest release (.exe) — GitHub Releases](https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer/releases/latest)**
-- **More utilities & apps:** [DiM-SoTiS / Apps Catalog](https://github.com/DiM-SoTiS/apps-catalog)
+- **[Download latest release (.exe) — GitHub Releases](https://github.com/88888x88888x88888-ops/multi-monitor-tray-dimmer/releases/latest)**
+- **More utilities & apps:** [88 / Apps Catalog](https://github.com/88888x88888x88888-ops/apps-catalog)
 
 Just download `multi-monitor-tray-dimmer.exe` and run it — no installation required (portable).
 
@@ -53,7 +53,7 @@ Output binary: `target\release\multi-monitor-tray-dimmer.exe`.
 
 - Give this repository a **★ Star** to help others discover the utility.
 - **Support development (YooMoney):** [Donate](https://yoomoney.ru/fundraise/1LP6PQKIMJN.261125)
-- Found a bug or have a feature idea? Open an [Issue](https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer/issues).
+- Found a bug or have a feature idea? Open an [Issue](https://github.com/88888x88888x88888-ops/multi-monitor-tray-dimmer/issues).
 
 ---
 
@@ -69,8 +69,8 @@ Output binary: `target\release\multi-monitor-tray-dimmer.exe`.
 
 ### Скачать
 
-- **[Скачать последнюю версию (.exe) — GitHub Releases](https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer/releases/latest)**
-- **Все наши утилиты и приложения:** [DiM-SoTiS / Apps Catalog](https://github.com/DiM-SoTiS/apps-catalog)
+- **[Скачать последнюю версию (.exe) — GitHub Releases](https://github.com/88888x88888x88888-ops/multi-monitor-tray-dimmer/releases/latest)**
+- **Все наши утилиты и приложения:** [88 / Apps Catalog](https://github.com/88888x88888x88888-ops/apps-catalog)
 
 Просто скачайте `multi-monitor-tray-dimmer.exe` и запустите — установка не требуется (portable).
 
@@ -108,5 +108,5 @@ cargo build --release
 
 - Поставьте звезду (**★ Star**) этому репозиторию — это сильно помогает другим пользователям найти утилиту.
 - **Донат / Поддержка автора (ЮMoney):** [Поддержать разработку](https://yoomoney.ru/fundraise/1LP6PQKIMJN.261125)
-- Загляните в наш общий каталог релизов: **[DiM-SoTiS/apps-catalog](https://github.com/DiM-SoTiS/apps-catalog)**
-- Нашли баг или есть идея для новой функции? Создайте [Issue](https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer/issues).
+- Загляните в наш общий каталог релизов: **[88888x88888x88888-ops/apps-catalog](https://github.com/88888x88888x88888-ops/apps-catalog)**
+- Нашли баг или есть идея для новой функции? Создайте [Issue](https://github.com/88888x88888x88888-ops/multi-monitor-tray-dimmer/issues).

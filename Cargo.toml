@@ -1,6 +1,6 @@
 [package]
 name = "multi-monitor-tray-dimmer"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 description = "Lightweight Windows tray utility to dim and control brightness per monitor via Cosmic Glass HUD sliders, DDC/CI, and global hotkeys."
 

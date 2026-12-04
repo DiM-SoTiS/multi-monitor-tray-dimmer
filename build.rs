@@ -211,20 +211,20 @@ fn build_version_info_bytes() -> Vec<u8> {
     fixed.extend_from_slice(&0x0000_0000u32.to_le_bytes()); // dwFileDateLS
 
     let strings = vec![
-        build_ver_string("CompanyName", "DiM-SoTiS"),
+        build_ver_string("CompanyName", "88"),
         build_ver_string(
             "FileDescription",
             "Multi-Monitor Tray Dimmer — Screen Brightness & Dimming Utility",
         ),
         build_ver_string("FileVersion", &file_ver_str),
         build_ver_string("InternalName", "multi-monitor-tray-dimmer"),
-        build_ver_string("LegalCopyright", "Copyright © 2026 DiM-SoTiS"),
+        build_ver_string("LegalCopyright", "Copyright © 2026 88"),
         build_ver_string("OriginalFilename", "multi-monitor-tray-dimmer.exe"),
         build_ver_string("ProductName", "Multi-Monitor Tray Dimmer"),
         build_ver_string("ProductVersion", &pkg_ver),
         build_ver_string(
             "Comments",
-            "https://github.com/DiM-SoTiS/multi-monitor-tray-dimmer",
+            "https://github.com/88888x88888x88888-ops/multi-monitor-tray-dimmer",
         ),
     ];
 

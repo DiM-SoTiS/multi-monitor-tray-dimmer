@@ -287,8 +287,8 @@ pub fn about_features(lang: Lang, night_level: u8) -> String {
 
 pub fn about_donate_text(lang: Lang) -> &'static str {
     match lang {
-        Lang::Ru => "Утилита бесплатна и открыта (DiM-SoTiS).\nПоддержать развитие новых утилит:",
-        Lang::En => "Free & open-source utility by DiM-SoTiS.\nSupport development of new tools:",
+        Lang::Ru => "Утилита бесплатна и открыта (88).\nПоддержать развитие новых утилит:",
+        Lang::En => "Free & open-source utility by 88.\nSupport development of new tools:",
     }
 }
 
